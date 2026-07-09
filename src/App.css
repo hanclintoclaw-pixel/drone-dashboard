@@ -40,6 +40,12 @@ button:hover,
   box-shadow: 0 0 18px rgba(0, 255, 136, 0.18);
 }
 
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+  box-shadow: none;
+}
+
 input,
 select,
 textarea {
@@ -99,8 +105,13 @@ h1 {
   color: #96c7aa;
 }
 
-.system-card {
+.topbar-actions {
   min-width: 12rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.system-card {
   display: grid;
   place-items: center;
   border-radius: 18px;
@@ -118,6 +129,10 @@ h1 {
 
 .system-card small {
   color: #75a986;
+}
+
+.save-button {
+  width: 100%;
 }
 
 .tabs {
@@ -404,6 +419,7 @@ label span {
 
 @media (max-width: 980px) {
   .topbar,
+  .topbar-actions,
   .detail-header,
   .button-row,
   .persist-card {

@@ -3,5 +3,8 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   base: '/drone-dashboard/',
+  define: {
+    __SOURCE_COMMIT__: JSON.stringify(process.env.VITE_SOURCE_COMMIT ?? 'local-dev'),
+  },
   plugins: [react()],
 })

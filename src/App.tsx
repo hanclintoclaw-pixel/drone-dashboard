@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import './App.css'
 
+declare const __SOURCE_COMMIT__: string
+
 type UnitStatus = 'active' | 'standby' | 'offline' | 'repair' | 'destroyed'
 type DamageLevel = 'none' | 'light' | 'moderate' | 'serious' | 'deadly' | 'destroyed'
 type UnitType = 'vehicle' | 'ground-drone' | 'rotodrone' | 'vtol-drone' | 'walker' | 'crawler' | 'aquatic' | 'utility'
@@ -72,11 +74,8 @@ interface PersistIssuePayload {
   campaign: string
   createdAt: string
   sourceRepository: string
+  sourceCommit: string
   localStorageKey: string
-  authorization: {
-    requiredAuthorAssociation: Array<'MEMBER' | 'OWNER' | 'COLLABORATOR'>
-    fallback: string
-  }
   summary: string
   canonicalTargets: string[]
   requestedChanges: Array<{
@@ -394,11 +393,11 @@ function buildPersistSummary(data: DashboardState) {
 }
 
 function buildPersistIssueBody(payload: PersistIssuePayload) {
-  return `## Human summary\n\n${payload.summary}\n\n## Permission gate\n\nMaintainers/Cindy: do not apply this request unless the issue author's GitHub association is MEMBER, OWNER, or COLLABORATOR, or a repo member explicitly approves it in-thread.\n\n## Machine-readable request\n\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\`\n`
+  return `## Human summary\n\n${payload.summary}\n\n## Machine-readable request\n\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\`\n`
 }
 
 function buildPersistAttachmentIssueBody(payload: PersistIssuePayload, filename: string) {
-  return `## Human summary\n\n${payload.summary}\n\n## Permission gate\n\nMaintainers/Cindy: do not apply this request unless the issue author's GitHub association is MEMBER, OWNER, or COLLABORATOR, or a repo member explicitly approves it in-thread.\n\n## Machine-readable request\n\nThe full JSON request was too large for a prefilled GitHub Issue URL. Please attach the downloaded file to this issue before submitting it.\n\nExpected attachment: \`${filename}\`\n`
+  return `## Human summary\n\n${payload.summary}\n\n## Machine-readable request\n\nThe JSON Patch request was too large for a prefilled GitHub Issue URL. Please attach the downloaded file to this issue before submitting it.\n\nExpected attachment: \`${filename}\`\n`
 }
 
 function buildPersistIssuePayload(data: DashboardState): PersistIssuePayload {
@@ -409,11 +408,8 @@ function buildPersistIssuePayload(data: DashboardState): PersistIssuePayload {
     campaign: data.campaign,
     createdAt: new Date().toISOString(),
     sourceRepository: SOURCE_REPOSITORY,
+    sourceCommit: __SOURCE_COMMIT__,
     localStorageKey: STORAGE_KEY,
-    authorization: {
-      requiredAuthorAssociation: ['MEMBER', 'OWNER', 'COLLABORATOR'],
-      fallback: 'explicit approval from a repository member in this issue',
-    },
     summary: buildPersistSummary(data),
     canonicalTargets: ['src/App.tsx seedState', 'campaign-wiki/Vehicles/README.md', 'campaign-wiki/Vehicles/*.md', 'campaign-wiki/Locations/Grandpa.md'],
     requestedChanges: [
@@ -496,12 +492,14 @@ function App() {
   }, [hasUnsubmittedChanges])
 
   function openPersistIssue() {
+    if (!hasUnsubmittedChanges) return
+
     const issueDraft = buildPersistIssueDraft(data)
     if (issueDraft.attachment) {
       downloadTextFile(issueDraft.attachment.filename, issueDraft.attachment.content, 'application/json')
       setPersistNotice(`Downloaded ${issueDraft.attachment.filename}. Attach it to the GitHub Issue before submitting.`)
     } else {
-      setPersistNotice('Opened a GitHub Issue with the full JSON request prefilled.')
+      setPersistNotice('Opened a GitHub Issue with the JSON Patch request prefilled.')
     }
     localStorage.setItem(PERSISTED_SNAPSHOT_KEY, currentSnapshot)
     setSubmittedSnapshot(currentSnapshot)
@@ -580,11 +578,17 @@ function App() {
           <p className="eyebrow">SR3 / Rigger 3 Revised</p>
           <h1>Curtis Drone Dashboard</h1>
           <p className="subtitle">Persistent session console for {data.owner} ({data.player}) · {data.campaign}</p>
+          {persistNotice && <p className="notice">{persistNotice}</p>}
         </div>
-        <div className="system-card">
-          <strong>{activeUnits.length}</strong>
-          <span>active units</span>
-          <small>local save online</small>
+        <div className="topbar-actions">
+          <div className="system-card">
+            <strong>{activeUnits.length}</strong>
+            <span>active units</span>
+            <small>local save online</small>
+          </div>
+          <button className="save-button" onClick={openPersistIssue} disabled={!hasUnsubmittedChanges}>
+            {hasUnsubmittedChanges ? 'Save changes' : 'Saved'}
+          </button>
         </div>
       </header>
 
@@ -629,16 +633,15 @@ function App() {
         <section className="panel data-panel">
           <h2>Persistent data</h2>
           <p>
-            Changes auto-save in this browser. Use Persist Changes after a run to open a prefilled GitHub Issue for canonical repo/wiki updates.
+            Changes auto-save in this browser. Use Save changes after a run to open a prefilled GitHub Issue for canonical repo/wiki updates.
           </p>
           <div className="persist-card">
             <div>
               <strong>{hasUnsubmittedChanges ? 'Unsubmitted global changes' : 'No unsubmitted global changes'}</strong>
-              <p>Issues are requests, not automatic writes. Cindy will only act after verifying the issue author is a repo member/collaborator or has repo-member approval. Requests use a JSON Patch delta against the bundled seed state; oversized deltas download as an attachment file instead of being placed in the URL.</p>
+              <p>Changes auto-save locally. Save changes opens a GitHub Issue with a JSON Patch delta against the bundled seed state and the source commit it was generated from; oversized deltas download as an attachment file instead of being placed in the URL.</p>
             </div>
-            <button onClick={openPersistIssue}>Persist Changes via GitHub Issue</button>
+            <button onClick={openPersistIssue} disabled={!hasUnsubmittedChanges}>{hasUnsubmittedChanges ? 'Save changes' : 'Saved'}</button>
           </div>
-          {persistNotice && <p className="notice">{persistNotice}</p>}
           <div className="button-row">
             <button onClick={() => downloadJson(data)}>Export JSON</button>
             <label className="file-button">
