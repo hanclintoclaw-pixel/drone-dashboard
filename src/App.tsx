@@ -83,6 +83,15 @@ const STORAGE_KEY = 'cindylou.sr3DroneDashboard.v1'
 const PERSISTED_SNAPSHOT_KEY = 'cindylou.sr3DroneDashboard.lastSubmitted.v1'
 const ISSUE_URL = 'https://github.com/hanclintoclaw-pixel/drone-dashboard/issues/new'
 const SOURCE_REPOSITORY = 'hanclintoclaw-pixel/drone-dashboard'
+const PREFILLED_ISSUE_URL_MAX_LENGTH = 7000
+
+interface PersistIssueDraft {
+  url: string
+  attachment?: {
+    filename: string
+    content: string
+  }
+}
 
 const statusLabels: Record<UnitStatus, string> = {
   active: 'ACTIVE',
@@ -321,8 +330,12 @@ function buildPersistIssueBody(payload: PersistIssuePayload) {
   return `## Human summary\n\n${payload.summary}\n\n## Permission gate\n\nMaintainers/Cindy: do not apply this request unless the issue author's GitHub association is MEMBER, OWNER, or COLLABORATOR, or a repo member explicitly approves it in-thread.\n\n## Machine-readable request\n\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\`\n`
 }
 
-function buildPersistIssueUrl(data: DashboardState) {
-  const payload: PersistIssuePayload = {
+function buildPersistAttachmentIssueBody(payload: PersistIssuePayload, filename: string) {
+  return `## Human summary\n\n${payload.summary}\n\n## Permission gate\n\nMaintainers/Cindy: do not apply this request unless the issue author's GitHub association is MEMBER, OWNER, or COLLABORATOR, or a repo member explicitly approves it in-thread.\n\n## Machine-readable request\n\nThe full JSON request was too large for a prefilled GitHub Issue URL. Please attach the downloaded file to this issue before submitting it.\n\nExpected attachment: \`${filename}\`\n`
+}
+
+function buildPersistIssuePayload(data: DashboardState): PersistIssuePayload {
+  return {
     schemaVersion: 'shadowrun-minigame-persist/v1',
     appId: 'drone-dashboard',
     appName: 'Curtis Drone Dashboard',
@@ -338,12 +351,45 @@ function buildPersistIssueUrl(data: DashboardState) {
     canonicalTargets: ['src/App.tsx seedState', 'campaign-wiki/Vehicles/README.md', 'campaign-wiki/Vehicles/*.md', 'campaign-wiki/Locations/Grandpa.md'],
     requestedChanges: [{ type: 'replace_drone_dashboard_state', payload: data }],
   }
+}
+
+function buildIssueUrl(title: string, body: string) {
   const params = new URLSearchParams({
-    title: `Persist Curtis Drone Dashboard: ${new Date().toISOString().slice(0, 10)}`,
+    title,
     labels: 'minigame-persist,needs-review',
-    body: buildPersistIssueBody(payload),
+    body,
   })
   return `${ISSUE_URL}?${params.toString()}`
+}
+
+function buildPersistIssueDraft(data: DashboardState): PersistIssueDraft {
+  const today = new Date().toISOString().slice(0, 10)
+  const title = `Persist Curtis Drone Dashboard: ${today}`
+  const payload = buildPersistIssuePayload(data)
+  const prefilledUrl = buildIssueUrl(title, buildPersistIssueBody(payload))
+
+  if (prefilledUrl.length <= PREFILLED_ISSUE_URL_MAX_LENGTH) {
+    return { url: prefilledUrl }
+  }
+
+  const filename = `curtis-drone-dashboard-persist-request-${today}.json`
+  return {
+    url: buildIssueUrl(title, buildPersistAttachmentIssueBody(payload, filename)),
+    attachment: {
+      filename,
+      content: `${JSON.stringify(payload, null, 2)}\n`,
+    },
+  }
+}
+
+function downloadTextFile(filename: string, content: string, type: string) {
+  const blob = new Blob([content], { type })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 function App() {
@@ -351,6 +397,7 @@ function App() {
   const [selectedId, setSelectedId] = useState(data.units[0]?.id ?? '')
   const [tab, setTab] = useState<'roster' | 'ops' | 'gear' | 'data'>('roster')
   const [importError, setImportError] = useState('')
+  const [persistNotice, setPersistNotice] = useState('')
   const [submittedSnapshot, setSubmittedSnapshot] = useState(() => localStorage.getItem(PERSISTED_SNAPSHOT_KEY) ?? snapshotOf(seedState))
 
   useEffect(() => {
@@ -375,10 +422,16 @@ function App() {
   }, [hasUnsubmittedChanges])
 
   function openPersistIssue() {
-    const issueUrl = buildPersistIssueUrl(data)
+    const issueDraft = buildPersistIssueDraft(data)
+    if (issueDraft.attachment) {
+      downloadTextFile(issueDraft.attachment.filename, issueDraft.attachment.content, 'application/json')
+      setPersistNotice(`Downloaded ${issueDraft.attachment.filename}. Attach it to the GitHub Issue before submitting.`)
+    } else {
+      setPersistNotice('Opened a GitHub Issue with the full JSON request prefilled.')
+    }
     localStorage.setItem(PERSISTED_SNAPSHOT_KEY, currentSnapshot)
     setSubmittedSnapshot(currentSnapshot)
-    window.open(issueUrl, '_blank', 'noopener,noreferrer')
+    window.open(issueDraft.url, '_blank', 'noopener,noreferrer')
   }
 
   function updateUnit(id: string, updates: Partial<DroneUnit>) {
@@ -507,10 +560,11 @@ function App() {
           <div className="persist-card">
             <div>
               <strong>{hasUnsubmittedChanges ? 'Unsubmitted global changes' : 'No unsubmitted global changes'}</strong>
-              <p>Issues are requests, not automatic writes. Cindy will only act after verifying the issue author is a repo member/collaborator or has repo-member approval.</p>
+              <p>Issues are requests, not automatic writes. Cindy will only act after verifying the issue author is a repo member/collaborator or has repo-member approval. Large JSON requests download as an attachment file instead of being placed in the URL.</p>
             </div>
             <button onClick={openPersistIssue}>Persist Changes via GitHub Issue</button>
           </div>
+          {persistNotice && <p className="notice">{persistNotice}</p>}
           <div className="button-row">
             <button onClick={() => downloadJson(data)}>Export JSON</button>
             <label className="file-button">

@@ -368,6 +368,10 @@ label span {
   color: #96c7aa;
 }
 
+.notice {
+  color: #9debb9;
+}
+
 .file-button {
   position: relative;
   overflow: hidden;
