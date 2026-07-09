@@ -59,7 +59,30 @@ interface DashboardState {
   gear: GearItem[]
 }
 
+interface PersistIssuePayload {
+  schemaVersion: 'shadowrun-minigame-persist/v1'
+  appId: 'drone-dashboard'
+  appName: string
+  campaign: string
+  createdAt: string
+  sourceRepository: string
+  localStorageKey: string
+  authorization: {
+    requiredAuthorAssociation: Array<'MEMBER' | 'OWNER' | 'COLLABORATOR'>
+    fallback: string
+  }
+  summary: string
+  canonicalTargets: string[]
+  requestedChanges: Array<{
+    type: 'replace_drone_dashboard_state'
+    payload: DashboardState
+  }>
+}
+
 const STORAGE_KEY = 'cindylou.sr3DroneDashboard.v1'
+const PERSISTED_SNAPSHOT_KEY = 'cindylou.sr3DroneDashboard.lastSubmitted.v1'
+const ISSUE_URL = 'https://github.com/hanclintoclaw-pixel/drone-dashboard/issues/new'
+const SOURCE_REPOSITORY = 'hanclintoclaw-pixel/drone-dashboard'
 
 const statusLabels: Record<UnitStatus, string> = {
   active: 'ACTIVE',
@@ -283,19 +306,80 @@ function downloadJson(data: DashboardState) {
   URL.revokeObjectURL(url)
 }
 
+function snapshotOf(data: DashboardState) {
+  return JSON.stringify(data)
+}
+
+function buildPersistSummary(data: DashboardState) {
+  const activeCount = data.units.filter((unit) => unit.status === 'active').length
+  const damagedCount = data.units.filter((unit) => unit.damage !== 'none' || unit.status === 'repair' || unit.status === 'destroyed').length
+  const gearChanges = data.gear.filter((item) => item.status === 'spent' || item.status === 'repair').length
+  return `${data.owner} drone dashboard update: ${activeCount} active unit(s), ${damagedCount} damaged/repair unit(s), ${gearChanges} spent/repair gear item(s).`
+}
+
+function buildPersistIssueBody(payload: PersistIssuePayload) {
+  return `## Human summary\n\n${payload.summary}\n\n## Permission gate\n\nMaintainers/Cindy: do not apply this request unless the issue author's GitHub association is MEMBER, OWNER, or COLLABORATOR, or a repo member explicitly approves it in-thread.\n\n## Machine-readable request\n\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\`\n`
+}
+
+function buildPersistIssueUrl(data: DashboardState) {
+  const payload: PersistIssuePayload = {
+    schemaVersion: 'shadowrun-minigame-persist/v1',
+    appId: 'drone-dashboard',
+    appName: 'Curtis Drone Dashboard',
+    campaign: data.campaign,
+    createdAt: new Date().toISOString(),
+    sourceRepository: SOURCE_REPOSITORY,
+    localStorageKey: STORAGE_KEY,
+    authorization: {
+      requiredAuthorAssociation: ['MEMBER', 'OWNER', 'COLLABORATOR'],
+      fallback: 'explicit approval from a repository member in this issue',
+    },
+    summary: buildPersistSummary(data),
+    canonicalTargets: ['src/App.tsx seedState', 'campaign-wiki/Vehicles/README.md', 'campaign-wiki/Vehicles/*.md', 'campaign-wiki/Locations/Grandpa.md'],
+    requestedChanges: [{ type: 'replace_drone_dashboard_state', payload: data }],
+  }
+  const params = new URLSearchParams({
+    title: `Persist Curtis Drone Dashboard: ${new Date().toISOString().slice(0, 10)}`,
+    labels: 'minigame-persist,needs-review',
+    body: buildPersistIssueBody(payload),
+  })
+  return `${ISSUE_URL}?${params.toString()}`
+}
+
 function App() {
   const [data, setData] = useState<DashboardState>(() => loadState())
   const [selectedId, setSelectedId] = useState(data.units[0]?.id ?? '')
   const [tab, setTab] = useState<'roster' | 'ops' | 'gear' | 'data'>('roster')
   const [importError, setImportError] = useState('')
+  const [submittedSnapshot, setSubmittedSnapshot] = useState(() => localStorage.getItem(PERSISTED_SNAPSHOT_KEY) ?? snapshotOf(seedState))
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
   }, [data])
 
+  const currentSnapshot = useMemo(() => snapshotOf(data), [data])
+  const hasUnsubmittedChanges = currentSnapshot !== submittedSnapshot
   const selected = data.units.find((unit) => unit.id === selectedId) ?? data.units[0]
   const activeUnits = data.units.filter((unit) => unit.status === 'active')
   const damagedUnits = data.units.filter((unit) => unit.damage !== 'none' || unit.status === 'repair' || unit.status === 'destroyed')
+
+  useEffect(() => {
+    if (!hasUnsubmittedChanges) return
+
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warnBeforeUnload)
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload)
+  }, [hasUnsubmittedChanges])
+
+  function openPersistIssue() {
+    const issueUrl = buildPersistIssueUrl(data)
+    localStorage.setItem(PERSISTED_SNAPSHOT_KEY, currentSnapshot)
+    setSubmittedSnapshot(currentSnapshot)
+    window.open(issueUrl, '_blank', 'noopener,noreferrer')
+  }
 
   function updateUnit(id: string, updates: Partial<DroneUnit>) {
     setData((current) => ({
@@ -418,8 +502,15 @@ function App() {
         <section className="panel data-panel">
           <h2>Persistent data</h2>
           <p>
-            Changes auto-save in this browser. Export JSON after a session if you want a portable backup or need to move Curtis to another machine.
+            Changes auto-save in this browser. Use Persist Changes after a run to open a prefilled GitHub Issue for canonical repo/wiki updates.
           </p>
+          <div className="persist-card">
+            <div>
+              <strong>{hasUnsubmittedChanges ? 'Unsubmitted global changes' : 'No unsubmitted global changes'}</strong>
+              <p>Issues are requests, not automatic writes. Cindy will only act after verifying the issue author is a repo member/collaborator or has repo-member approval.</p>
+            </div>
+            <button onClick={openPersistIssue}>Persist Changes via GitHub Issue</button>
+          </div>
           <div className="button-row">
             <button onClick={() => downloadJson(data)}>Export JSON</button>
             <label className="file-button">
