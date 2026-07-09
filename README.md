@@ -14,7 +14,7 @@ SR3/Rigger 3-style drone and vehicle dashboard for the Nashville Shadowrun campa
 
 Version 1 is a static web app. Local persistence is per browser/device via local storage, with explicit JSON export/import for backup.
 
-Global persistence uses GitHub Issues as a permission-scoped request queue. The **Persist Changes via GitHub Issue** button creates a human-readable issue with a fenced JSON payload when the request is small enough for a URL. Full-state requests that would make the URL too long download as a JSON file; attach that file to the opened issue before submitting. Cindy should only act on issues opened by repository members/collaborators, or issues explicitly approved in-thread by a repository member.
+Global persistence uses GitHub Issues as a permission-scoped request queue. The **Persist Changes via GitHub Issue** button creates a human-readable issue with a fenced JSON Patch delta against the bundled canonical seed state when the request is small enough for a URL. Oversized deltas download as a JSON file; attach that file to the opened issue before submitting. Cindy should only act on issues opened by repository members/collaborators, or issues explicitly approved in-thread by a repository member.
 
 The app warns on navigation when local global-impact state differs from the last submitted persistence-request snapshot.
 

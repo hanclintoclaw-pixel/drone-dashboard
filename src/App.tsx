@@ -59,6 +59,12 @@ interface DashboardState {
   gear: GearItem[]
 }
 
+interface JsonPatchOperation {
+  op: 'add' | 'remove' | 'replace'
+  path: string
+  value?: unknown
+}
+
 interface PersistIssuePayload {
   schemaVersion: 'shadowrun-minigame-persist/v1'
   appId: 'drone-dashboard'
@@ -74,8 +80,10 @@ interface PersistIssuePayload {
   summary: string
   canonicalTargets: string[]
   requestedChanges: Array<{
-    type: 'replace_drone_dashboard_state'
-    payload: DashboardState
+    type: 'patch_drone_dashboard_state'
+    baseSnapshot: 'src/App.tsx seedState'
+    format: 'json-patch/rfc6902'
+    payload: JsonPatchOperation[]
   }>
 }
 
@@ -319,6 +327,65 @@ function snapshotOf(data: DashboardState) {
   return JSON.stringify(data)
 }
 
+function escapeJsonPointerSegment(segment: string) {
+  return segment.replaceAll('~', '~0').replaceAll('/', '~1')
+}
+
+function joinJsonPointer(basePath: string, segment: string) {
+  return `${basePath}/${escapeJsonPointerSegment(segment)}`
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function valuesMatch(before: unknown, after: unknown) {
+  return JSON.stringify(before) === JSON.stringify(after)
+}
+
+function buildJsonPatch(before: unknown, after: unknown, basePath = ''): JsonPatchOperation[] {
+  if (valuesMatch(before, after)) return []
+
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const operations: JsonPatchOperation[] = []
+    const sharedLength = Math.min(before.length, after.length)
+
+    for (let index = 0; index < sharedLength; index += 1) {
+      operations.push(...buildJsonPatch(before[index], after[index], joinJsonPointer(basePath, String(index))))
+    }
+    for (let index = before.length - 1; index >= after.length; index -= 1) {
+      operations.push({ op: 'remove', path: joinJsonPointer(basePath, String(index)) })
+    }
+    for (let index = sharedLength; index < after.length; index += 1) {
+      operations.push({ op: 'add', path: joinJsonPointer(basePath, String(index)), value: after[index] })
+    }
+    return operations
+  }
+
+  if (isPlainObject(before) && isPlainObject(after)) {
+    const operations: JsonPatchOperation[] = []
+    const beforeKeys = new Set(Object.keys(before))
+    const afterKeys = new Set(Object.keys(after))
+
+    for (const key of beforeKeys) {
+      if (!afterKeys.has(key)) {
+        operations.push({ op: 'remove', path: joinJsonPointer(basePath, key) })
+      }
+    }
+    for (const key of afterKeys) {
+      const path = joinJsonPointer(basePath, key)
+      if (!beforeKeys.has(key)) {
+        operations.push({ op: 'add', path, value: after[key] })
+      } else {
+        operations.push(...buildJsonPatch(before[key], after[key], path))
+      }
+    }
+    return operations
+  }
+
+  return [{ op: 'replace', path: basePath || '', value: after }]
+}
+
 function buildPersistSummary(data: DashboardState) {
   const activeCount = data.units.filter((unit) => unit.status === 'active').length
   const damagedCount = data.units.filter((unit) => unit.damage !== 'none' || unit.status === 'repair' || unit.status === 'destroyed').length
@@ -349,7 +416,14 @@ function buildPersistIssuePayload(data: DashboardState): PersistIssuePayload {
     },
     summary: buildPersistSummary(data),
     canonicalTargets: ['src/App.tsx seedState', 'campaign-wiki/Vehicles/README.md', 'campaign-wiki/Vehicles/*.md', 'campaign-wiki/Locations/Grandpa.md'],
-    requestedChanges: [{ type: 'replace_drone_dashboard_state', payload: data }],
+    requestedChanges: [
+      {
+        type: 'patch_drone_dashboard_state',
+        baseSnapshot: 'src/App.tsx seedState',
+        format: 'json-patch/rfc6902',
+        payload: buildJsonPatch(seedState, data),
+      },
+    ],
   }
 }
 
@@ -560,7 +634,7 @@ function App() {
           <div className="persist-card">
             <div>
               <strong>{hasUnsubmittedChanges ? 'Unsubmitted global changes' : 'No unsubmitted global changes'}</strong>
-              <p>Issues are requests, not automatic writes. Cindy will only act after verifying the issue author is a repo member/collaborator or has repo-member approval. Large JSON requests download as an attachment file instead of being placed in the URL.</p>
+              <p>Issues are requests, not automatic writes. Cindy will only act after verifying the issue author is a repo member/collaborator or has repo-member approval. Requests use a JSON Patch delta against the bundled seed state; oversized deltas download as an attachment file instead of being placed in the URL.</p>
             </div>
             <button onClick={openPersistIssue}>Persist Changes via GitHub Issue</button>
           </div>
